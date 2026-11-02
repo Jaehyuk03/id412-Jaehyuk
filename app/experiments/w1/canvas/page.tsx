@@ -4,16 +4,20 @@ import { useEffect, useRef } from "react";
 import styles from "./page.module.css";
 
 // A puppy photo drawn as round dots, one dot per pixel of a tiny copy of the photo.
-// Scroll down = bigger dots (lower resolution), scroll up = smaller dots.
+// The slider (bottom right) sets the dot size: smaller dots = more dots = sharper photo.
+// Scroll down = the dots move apart from the centre, scroll up = they come back together.
 const IMAGE_URL = "/experiments/w1/canvas/puppy.jpg";
-const MIN_BLOCK = 4; // px, smallest dot spacing (smaller gets slow: one circle per dot)
-const MAX_BLOCK = 80; // px, biggest dot spacing
-const SCROLL_SPEED = 0.002; // how much one scroll step changes the dot size
-const EASE = 0.15; // how fast the dot size follows the scroll
-const DOT = 0.9; // dot diameter as a fraction of its cell (1 = dots touch)
+const MIN_SIZE = 4; // px, smallest dot (smaller gets slow: one circle per dot)
+const MAX_SIZE = 80; // px, biggest dot
+const START_SIZE = 20; // px, dot size when the page opens
+const MAX_SPREAD = 4; // dots can move up to 4× their normal distance apart
+const SCROLL_SPEED = 0.002; // how much one scroll step changes the spread
+const EASE = 0.15; // how fast the spread follows the scroll
+const DOT = 0.9; // dot diameter as a fraction of its cell (1 = dots touch at spread 1)
 
 export default function Canvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const sliderRef = useRef<HTMLInputElement>(null);
   const labelRef = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
@@ -28,32 +32,33 @@ export default function Canvas() {
     image.src = IMAGE_URL;
 
     let dpr = 1;
-    let block = 20; // current dot spacing, eases toward targetBlock
-    let targetBlock = 20;
-    let drawnBlock = 0; // the spacing of the last drawing, 0 = draw again
+    let spread = 1; // 1 = dots at their normal place, eases toward targetSpread
+    let targetSpread = 1;
+    let drawn = ""; // size and spread of the last drawing, "" = draw again
     let frame = 0;
 
     function resize() {
       dpr = window.devicePixelRatio || 1;
       canvas.width = innerWidth * dpr;
       canvas.height = innerHeight * dpr;
-      drawnBlock = 0;
+      drawn = "";
     }
 
     function onWheel(event: WheelEvent) {
       event.preventDefault();
-      targetBlock *= Math.exp(event.deltaY * SCROLL_SPEED);
-      targetBlock = Math.min(MAX_BLOCK, Math.max(MIN_BLOCK, targetBlock));
+      targetSpread *= Math.exp(event.deltaY * SCROLL_SPEED);
+      targetSpread = Math.min(MAX_SPREAD, Math.max(1, targetSpread));
     }
 
     function draw() {
-      block += (targetBlock - block) * EASE;
-      const size = Math.round(block); // whole pixels, so the dots line up
-      // Drawing thousands of circles is slow: only redraw when the size changed.
-      if (size !== drawnBlock && image.complete && image.naturalWidth) {
+      spread += (targetSpread - spread) * EASE;
+      const size = Number(sliderRef.current!.value);
+      // Drawing thousands of circles is slow: only redraw when something changed.
+      const now = `${size} ${spread.toFixed(3)}`;
+      if (now !== drawn && image.complete && image.naturalWidth) {
         drawDots(size);
-        drawnBlock = size;
-        labelRef.current!.textContent = `dot size: ${size}px · scroll to change`;
+        drawn = now;
+        labelRef.current!.textContent = `dot size ${size}px · spread ${spread.toFixed(1)}×`;
       }
       frame = requestAnimationFrame(draw);
     }
@@ -78,14 +83,22 @@ export default function Canvas() {
       smallCtx.drawImage(image, 0, 0, cols, rows);
       const pixels = smallCtx.getImageData(0, 0, cols, rows).data; // r, g, b, a, r, g, b, a, ...
 
-      // 2. One circle per pixel, in that pixel's colour.
+      // 2. One circle per pixel, in that pixel's colour. Each dot's distance from
+      //    the screen centre is multiplied by spread, so the dots move apart.
+      const cx = innerWidth / 2;
+      const cy = innerHeight / 2;
       const radius = (size * DOT) / 2;
       for (let row = 0; row < rows; row++) {
         for (let col = 0; col < cols; col++) {
+          const dotX = cx + (x + col * size + size / 2 - cx) * spread;
+          const dotY = cy + (y + row * size + size / 2 - cy) * spread;
+          // Skip dots that moved off screen.
+          if (dotX < -radius || dotX > innerWidth + radius) continue;
+          if (dotY < -radius || dotY > innerHeight + radius) continue;
           const i = (row * cols + col) * 4;
           ctx.fillStyle = `rgb(${pixels[i]}, ${pixels[i + 1]}, ${pixels[i + 2]})`;
           ctx.beginPath();
-          ctx.arc(x + col * size + size / 2, y + row * size + size / 2, radius, 0, Math.PI * 2);
+          ctx.arc(dotX, dotY, radius, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -106,7 +119,17 @@ export default function Canvas() {
   return (
     <main className={styles.container}>
       <canvas ref={canvasRef} className={styles.canvas} />
-      <p ref={labelRef} className={styles.label} />
+      <div className={styles.box}>
+        <p ref={labelRef} className={styles.label} />
+        <input
+          ref={sliderRef}
+          type="range"
+          min={MIN_SIZE}
+          max={MAX_SIZE}
+          defaultValue={START_SIZE}
+          className={styles.slider}
+        />
+      </div>
     </main>
   );
 }
