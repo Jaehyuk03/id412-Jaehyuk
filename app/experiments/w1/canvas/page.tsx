@@ -3,12 +3,14 @@
 import { useEffect, useRef } from "react";
 import styles from "./page.module.css";
 
-// A puppy photo, pixelated with the HTML canvas.
-// Move the mouse left/right: left = big pixels, right = the sharp photo.
+// A puppy photo drawn as round dots, one dot per pixel of a tiny copy of the photo.
+// Scroll down = bigger dots (lower resolution), scroll up = smaller dots.
 const IMAGE_URL = "/experiments/w1/canvas/puppy.jpg";
-const MIN_BLOCK = 1; // px, smallest pixel size (= the original photo)
-const MAX_BLOCK = 60; // px, biggest pixel size
-const EASE = 0.1; // how fast the pixel size follows the mouse
+const MIN_BLOCK = 4; // px, smallest dot spacing (smaller gets slow: one circle per dot)
+const MAX_BLOCK = 80; // px, biggest dot spacing
+const SCROLL_SPEED = 0.002; // how much one scroll step changes the dot size
+const EASE = 0.15; // how fast the dot size follows the scroll
+const DOT = 0.9; // dot diameter as a fraction of its cell (1 = dots touch)
 
 export default function Canvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -17,68 +19,87 @@ export default function Canvas() {
   useEffect(() => {
     const canvas = canvasRef.current!;
     const ctx = canvas.getContext("2d")!;
-    // A second, small canvas that is never shown. We draw the photo into it
-    // very small, then stretch it back up: each tiny pixel becomes a big block.
+    // A small hidden canvas: the photo drawn tiny, one pixel per dot.
+    // We read its pixel colours back with getImageData.
     const small = document.createElement("canvas");
-    const smallCtx = small.getContext("2d")!;
+    const smallCtx = small.getContext("2d", { willReadFrequently: true })!;
 
     const image = new Image();
     image.src = IMAGE_URL;
 
     let dpr = 1;
-    let block = MAX_BLOCK; // current pixel size, eases toward targetBlock
-    let targetBlock = MAX_BLOCK;
+    let block = 20; // current dot spacing, eases toward targetBlock
+    let targetBlock = 20;
+    let drawnBlock = 0; // the spacing of the last drawing, 0 = draw again
     let frame = 0;
 
     function resize() {
       dpr = window.devicePixelRatio || 1;
       canvas.width = innerWidth * dpr;
       canvas.height = innerHeight * dpr;
+      drawnBlock = 0;
     }
 
-    function onMouseMove(event: MouseEvent) {
-      const t = event.clientX / innerWidth; // 0 at the left edge, 1 at the right
-      targetBlock = MAX_BLOCK + (MIN_BLOCK - MAX_BLOCK) * t;
+    function onWheel(event: WheelEvent) {
+      event.preventDefault();
+      targetBlock *= Math.exp(event.deltaY * SCROLL_SPEED);
+      targetBlock = Math.min(MAX_BLOCK, Math.max(MIN_BLOCK, targetBlock));
     }
 
     function draw() {
       block += (targetBlock - block) * EASE;
+      const size = Math.round(block); // whole pixels, so the dots line up
+      // Drawing thousands of circles is slow: only redraw when the size changed.
+      if (size !== drawnBlock && image.complete && image.naturalWidth) {
+        drawDots(size);
+        drawnBlock = size;
+        labelRef.current!.textContent = `dot size: ${size}px · scroll to change`;
+      }
+      frame = requestAnimationFrame(draw);
+    }
 
+    function drawDots(size: number) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = "black";
       ctx.fillRect(0, 0, innerWidth, innerHeight);
 
-      if (image.complete && image.naturalWidth) {
-        // "Cover": scale the photo so it fills the screen, centred.
-        const scale = Math.max(innerWidth / image.naturalWidth, innerHeight / image.naturalHeight);
-        const w = image.naturalWidth * scale;
-        const h = image.naturalHeight * scale;
-        const x = (innerWidth - w) / 2;
-        const y = (innerHeight - h) / 2;
+      // "Cover": the area the photo fills on screen, centred.
+      const scale = Math.max(innerWidth / image.naturalWidth, innerHeight / image.naturalHeight);
+      const w = image.naturalWidth * scale;
+      const h = image.naturalHeight * scale;
+      const x = (innerWidth - w) / 2;
+      const y = (innerHeight - h) / 2;
 
-        // 1. Draw the photo tiny: one pixel per block.
-        small.width = Math.max(1, Math.round(w / block));
-        small.height = Math.max(1, Math.round(h / block));
-        smallCtx.drawImage(image, 0, 0, small.width, small.height);
+      // 1. Draw the photo tiny: one pixel per dot.
+      const cols = Math.ceil(w / size);
+      const rows = Math.ceil(h / size);
+      small.width = cols;
+      small.height = rows;
+      smallCtx.drawImage(image, 0, 0, cols, rows);
+      const pixels = smallCtx.getImageData(0, 0, cols, rows).data; // r, g, b, a, r, g, b, a, ...
 
-        // 2. Stretch it back to full size without smoothing, so the pixels stay square.
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(small, x, y, w, h);
+      // 2. One circle per pixel, in that pixel's colour.
+      const radius = (size * DOT) / 2;
+      for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < cols; col++) {
+          const i = (row * cols + col) * 4;
+          ctx.fillStyle = `rgb(${pixels[i]}, ${pixels[i + 1]}, ${pixels[i + 2]})`;
+          ctx.beginPath();
+          ctx.arc(x + col * size + size / 2, y + row * size + size / 2, radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
-
-      labelRef.current!.textContent = `pixel size: ${Math.round(block)}px`;
-      frame = requestAnimationFrame(draw);
     }
 
     resize();
     window.addEventListener("resize", resize);
-    window.addEventListener("mousemove", onMouseMove);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
     frame = requestAnimationFrame(draw);
 
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", resize);
-      window.removeEventListener("mousemove", onMouseMove);
+      canvas.removeEventListener("wheel", onWheel);
     };
   }, []);
 
