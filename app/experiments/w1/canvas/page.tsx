@@ -6,6 +6,7 @@ import styles from "./page.module.css";
 // A puppy photo drawn as round dots, one dot per pixel of a tiny copy of the photo.
 // The slider (bottom right) sets the dot size: smaller dots = more dots = sharper photo.
 // Scroll down = the dots move apart from the centre, scroll up = they come back together.
+// Dots near the mouse cursor show inverted colours; the faster the mouse, the bigger that circle.
 const IMAGE_URL = "/experiments/w1/canvas/puppy.jpg";
 const MIN_SIZE = 4; // px, smallest dot (smaller gets slow: one circle per dot)
 const MAX_SIZE = 80; // px, biggest dot
@@ -14,6 +15,10 @@ const MAX_SPREAD = 4; // dots can move up to 4× their normal distance apart
 const SCROLL_SPEED = 0.002; // how much one scroll step changes the spread
 const EASE = 0.15; // how fast the spread follows the scroll
 const DOT = 0.9; // dot diameter as a fraction of its cell (1 = dots touch at spread 1)
+const CURSOR_MIN = 60; // px, radius of the inverted circle when the mouse is still
+const CURSOR_MAX = 300; // px, biggest radius when the mouse moves fast
+const CURSOR_GROW = 4; // px of radius per px the mouse moved in one frame
+const CURSOR_EASE = 0.1; // how fast the radius grows and shrinks
 
 export default function Canvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -34,7 +39,13 @@ export default function Canvas() {
     let dpr = 1;
     let spread = 1; // 1 = dots at their normal place, eases toward targetSpread
     let targetSpread = 1;
-    let drawn = ""; // size and spread of the last drawing, "" = draw again
+    let drawn = ""; // what the last drawing used, "" = draw again
+    let mouseX = 0;
+    let mouseY = 0;
+    let lastX = 0; // mouse position one frame ago, to measure the speed
+    let lastY = 0;
+    let mouseOnScreen = false;
+    let radius = CURSOR_MIN; // radius of the inverted circle, eases toward its target
     let frame = 0;
 
     function resize() {
@@ -50,11 +61,30 @@ export default function Canvas() {
       targetSpread = Math.min(MAX_SPREAD, Math.max(1, targetSpread));
     }
 
+    function onMouseMove(event: MouseEvent) {
+      mouseX = event.clientX;
+      mouseY = event.clientY;
+      if (!mouseOnScreen) {
+        lastX = mouseX; // no jump in speed when the mouse comes back
+        lastY = mouseY;
+      }
+      mouseOnScreen = true;
+    }
+    const onMouseLeave = () => (mouseOnScreen = false);
+
     function draw() {
       spread += (targetSpread - spread) * EASE;
       const size = Number(sliderRef.current!.value);
+
+      // Mouse speed = how far it moved since the last frame. Faster = bigger circle.
+      const speed = Math.hypot(mouseX - lastX, mouseY - lastY);
+      lastX = mouseX;
+      lastY = mouseY;
+      const targetRadius = Math.min(CURSOR_MAX, CURSOR_MIN + speed * CURSOR_GROW);
+      radius += (targetRadius - radius) * CURSOR_EASE;
+
       // Drawing thousands of circles is slow: only redraw when something changed.
-      const now = `${size} ${spread.toFixed(3)}`;
+      const now = `${size} ${spread.toFixed(3)} ${mouseOnScreen} ${mouseX} ${mouseY} ${radius.toFixed(1)}`;
       if (now !== drawn && image.complete && image.naturalWidth) {
         drawDots(size);
         drawn = now;
@@ -87,18 +117,28 @@ export default function Canvas() {
       //    the screen centre is multiplied by spread, so the dots move apart.
       const cx = innerWidth / 2;
       const cy = innerHeight / 2;
-      const radius = (size * DOT) / 2;
+      const dotRadius = (size * DOT) / 2;
+      const cursor = mouseOnScreen ? radius : 0;
       for (let row = 0; row < rows; row++) {
         for (let col = 0; col < cols; col++) {
           const dotX = cx + (x + col * size + size / 2 - cx) * spread;
           const dotY = cy + (y + row * size + size / 2 - cy) * spread;
           // Skip dots that moved off screen.
-          if (dotX < -radius || dotX > innerWidth + radius) continue;
-          if (dotY < -radius || dotY > innerHeight + radius) continue;
+          if (dotX < -dotRadius || dotX > innerWidth + dotRadius) continue;
+          if (dotY < -dotRadius || dotY > innerHeight + dotRadius) continue;
           const i = (row * cols + col) * 4;
-          ctx.fillStyle = `rgb(${pixels[i]}, ${pixels[i + 1]}, ${pixels[i + 2]})`;
+          let r = pixels[i];
+          let g = pixels[i + 1];
+          let b = pixels[i + 2];
+          // Inside the cursor circle: invert the colour (255 - value).
+          if (Math.hypot(dotX - mouseX, dotY - mouseY) < cursor) {
+            r = 255 - r;
+            g = 255 - g;
+            b = 255 - b;
+          }
+          ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
           ctx.beginPath();
-          ctx.arc(dotX, dotY, radius, 0, Math.PI * 2);
+          ctx.arc(dotX, dotY, dotRadius, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -107,12 +147,16 @@ export default function Canvas() {
     resize();
     window.addEventListener("resize", resize);
     canvas.addEventListener("wheel", onWheel, { passive: false });
+    canvas.addEventListener("mousemove", onMouseMove);
+    canvas.addEventListener("mouseleave", onMouseLeave);
     frame = requestAnimationFrame(draw);
 
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", resize);
       canvas.removeEventListener("wheel", onWheel);
+      canvas.removeEventListener("mousemove", onMouseMove);
+      canvas.removeEventListener("mouseleave", onMouseLeave);
     };
   }, []);
 
