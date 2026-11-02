@@ -1,12 +1,14 @@
 "use client";
 
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useRef } from "react";
-import type { Mesh } from "three";
+import { useEffect, useMemo, useRef } from "react";
+import { DoubleSide, SphereGeometry, type Mesh } from "three";
+import { positionsFor } from "./morph";
 
 const SPEED = 0.3; // radians per second, slow spin when nobody is dragging
 const DRAG = 0.01; // radians the shape turns per pixel of mouse drag
 const FRICTION = 0.95; // after you let go, the spin keeps this much each frame (1 = never stops)
+const MORPH_SPEED = 4; // how fast one shape turns into the next (bigger = faster)
 
 // The shapes you can pick in the list box. key = value of the list, label = what it says.
 export const SHAPES = [
@@ -21,34 +23,15 @@ export const SHAPES = [
   { key: "icosahedron", label: "Icosahedron" },
 ];
 
-// The geometry (the shape itself) for each key. All about 2 units big.
-function Geometry({ shape }: { shape: string }) {
-  switch (shape) {
-    case "sphere":
-      return <sphereGeometry args={[1.3, 24, 16]} />; // radius, segments around, segments up
-    case "cone":
-      return <coneGeometry args={[1.2, 2.4, 32]} />; // radius, height, segments
-    case "cylinder":
-      return <cylinderGeometry args={[1, 1, 2.2, 32]} />; // top radius, bottom radius, height, segments
-    case "torus":
-      return <torusGeometry args={[1.1, 0.45, 24, 64]} />; // ring radius, tube radius, segments
-    case "torusKnot":
-      return <torusKnotGeometry args={[0.9, 0.3, 128, 16]} />;
-    case "octahedron":
-      return <octahedronGeometry args={[1.5]} />;
-    case "dodecahedron":
-      return <dodecahedronGeometry args={[1.4]} />;
-    case "icosahedron":
-      return <icosahedronGeometry args={[1.4]} />;
-    default:
-      return <boxGeometry args={[2, 2, 2]} />; // width, height, depth
-  }
-}
-
 // One shape. It spins slowly on its own; drag with the mouse to turn it yourself.
 // Let go while moving and it keeps spinning, then slows down (like a real object).
+// Changing the shape morphs it: every point slides to its place on the new shape (see morph.ts).
 export function Shape({ shape }: { shape: string }) {
   const meshRef = useRef<Mesh>(null);
+  // One fine sphere grid, used for every shape. Its points are moved, never replaced.
+  const geometry = useMemo(() => new SphereGeometry(1, 256, 128), []);
+  // Where the points should go: recomputed when the shape changes.
+  const target = useMemo(() => positionsFor(shape, geometry.getAttribute("uv").array), [shape, geometry]);
   const canvas = useThree((state) => state.gl.domElement);
   const dragging = useRef(false);
   const spin = useRef({ x: 0, y: 0 }); // extra turn per frame, from the last drag
@@ -86,7 +69,16 @@ export function Shape({ shape }: { shape: string }) {
 
   // useFrame runs before every frame. delta = seconds since the last frame.
   useFrame((_, delta) => {
-    if (dragging.current) return; // the mouse is in charge
+    // Morph: move every point a part of the way to its target, every frame.
+    const position = geometry.getAttribute("position");
+    const points = position.array as Float32Array;
+    const step = 1 - Math.exp(-MORPH_SPEED * delta);
+    for (let i = 0; i < points.length; i++) {
+      points[i] += (target[i] - points[i]) * step;
+    }
+    position.needsUpdate = true;
+
+    if (dragging.current) return; // the mouse is in charge of turning
     const mesh = meshRef.current!;
     // The leftover spin from the drag, getting smaller every frame.
     mesh.rotation.x += spin.current.x;
@@ -99,10 +91,11 @@ export function Shape({ shape }: { shape: string }) {
 
   // rotation: start tilted, so it looks 3D right away.
   // flatShading: every face gets one flat colour, so you can see a sphere turn too.
+  // DoubleSide: draw both sides of each triangle (the donut shapes turn some inside out).
+  // frustumCulled off: the shape keeps changing size, so never skip drawing it.
   return (
-    <mesh ref={meshRef} rotation={[0.5, 0.6, 0]}>
-      <Geometry shape={shape} />
-      <meshStandardMaterial color="hotpink" flatShading />
+    <mesh ref={meshRef} geometry={geometry} rotation={[0.5, 0.6, 0]} frustumCulled={false}>
+      <meshStandardMaterial color="hotpink" flatShading side={DoubleSide} />
     </mesh>
   );
 }
