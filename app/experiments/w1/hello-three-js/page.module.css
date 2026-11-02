@@ -3,3 +3,17 @@
   inset: 0;
   background: black;
 }
+
+/* The shape list box, bottom right. */
+.select {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.6);
+  color: white;
+  font: 14px ui-monospace, Menlo, monospace;
+  cursor: pointer;
+}
