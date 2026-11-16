@@ -1,0 +1,122 @@
+.figure {
+  margin: 1.25rem 0 1.5rem;
+  overflow-x: auto;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  min-width: 640px;
+  height: auto;
+  font-family: var(--font-sans);
+}
+
+/* A device (header) or something that happens inside one */
+.box {
+  fill: var(--code-bg);
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+
+.strong {
+  stroke: var(--fg);
+  stroke-width: 2;
+}
+
+.role {
+  fill: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+
+.title {
+  fill: var(--fg);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.file {
+  fill: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+/* Time, running down from each device */
+.lifeline {
+  stroke: var(--rule);
+  stroke-width: 1.5;
+}
+
+/* When the arrows below happen */
+.band {
+  fill: var(--bg);
+}
+
+.phase {
+  fill: var(--fg);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* One message */
+.arrow {
+  stroke: var(--fg);
+  stroke-width: 1.75;
+}
+
+.dashed {
+  stroke-dasharray: 5 4;
+}
+
+.head {
+  fill: var(--fg);
+}
+
+.step {
+  fill: var(--fg);
+}
+
+.stepNumber {
+  fill: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.code {
+  fill: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.note {
+  fill: var(--muted);
+  font-size: 12px;
+}
+
+.caption {
+  margin-top: 0.6rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+/* The ports diagram */
+.machine {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.port {
+  fill: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 30px;
+  font-weight: 700;
+}
+
+.linkLabel {
+  fill: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+}

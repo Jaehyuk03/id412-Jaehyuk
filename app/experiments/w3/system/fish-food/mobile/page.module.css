@@ -1,0 +1,88 @@
+/* The whole mobile is the map. Nothing scrolls, nothing zooms, no text gets selected. */
+.map {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+  background: #fff;
+  color: #000;
+  font: 600 15px -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* env(safe-area-inset-*): the room the notch and the home bar need */
+.status {
+  position: absolute;
+  top: calc(14px + env(safe-area-inset-top));
+  left: 0;
+  right: 0;
+  margin: 0;
+  text-align: center;
+  font-weight: 400;
+  font-size: 13px;
+  color: #8e8e93;
+  pointer-events: none;
+}
+
+/* Where a pellet was dropped, fading out */
+.food,
+.bitter {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: fade 2.5s forwards;
+}
+
+.food {
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  background: #c46a25;
+}
+
+.bitter {
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  background: #000;
+}
+
+@keyframes fade {
+  to {
+    opacity: 0;
+  }
+}
+
+/* The choice of what to drop: one bar fixed at the bottom, two halves */
+.kinds {
+  position: absolute;
+  left: max(16px, env(safe-area-inset-left));
+  right: max(16px, env(safe-area-inset-right));
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 4px 28px #0003;
+}
+
+.kinds button {
+  min-height: 48px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #000;
+  font: inherit;
+}
+
+/* The kind the next touch will drop */
+.kinds button[aria-pressed="true"] {
+  background: #000;
+  color: #fff;
+}
