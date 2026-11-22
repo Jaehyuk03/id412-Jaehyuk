@@ -81,3 +81,116 @@
   font-size: 11px;
   opacity: 0.6;
 }
+
+.toggle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 12px 0 4px;
+  cursor: pointer;
+}
+
+/* Right panel: rankings. */
+.right {
+  left: auto;
+  right: 16px;
+  width: 250px;
+}
+
+.rank {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rank li {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.rank li:first-child {
+  font-size: 15px;
+}
+
+.rankNo {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffd54a;
+  color: #111;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.rank b {
+  color: #ffd54a;
+}
+
+.bars {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bars li {
+  display: grid;
+  grid-template-columns: 62px 1fr 26px;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.bars i {
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(to right, #d9cc4d, #d91a1a);
+}
+
+.bars b {
+  text-align: right;
+  font-weight: 500;
+}
+
+/* Colour legend, bottom centre. */
+.legend {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(10, 12, 16, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.legend i {
+  width: 220px;
+  height: 10px;
+  border-radius: 5px;
+}
+
+.legend em {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-style: normal;
+  opacity: 0.8;
+}
+
+.water {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: rgb(51, 107, 179);
+}
