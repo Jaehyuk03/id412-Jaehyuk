@@ -1,26 +1,31 @@
 // Modern Seoul data, loaded in the browser:
-//   - the 25 district (구) borders  → southkorea/seoul-maps (KOSTAT 2013, GeoJSON)
+//   - the 25 구 and 423 동 borders  → southkorea/seoul-maps (KOSTAT 2013, GeoJSON)
 //   - a street map picture          → OpenStreetMap tiles (© OpenStreetMap contributors), darkened
 // plus a hand-made list of modern landmarks with their real height.
 
 import type { Terrain } from "./terrain";
 
-const DISTRICTS_URL =
-  "https://raw.githubusercontent.com/southkorea/seoul-maps/master/kostat/2013/json/seoul_municipalities_geo_simple.json";
+const BASE = "https://raw.githubusercontent.com/southkorea/seoul-maps/master/kostat/2013/json/";
 
-export type District = { name: string; ring: [number, number][] }; // ring = [lon, lat] points
+// One area (구 or 동). The first 5 digits of a 동 code are its 구 code.
+export type District = { name: string; code: string; ring: [number, number][] }; // ring = [lon, lat] points
 
-export async function loadDistricts(): Promise<District[]> {
-  const json = await (await fetch(DISTRICTS_URL)).json();
-  return json.features.map((f: { properties: { name: string }; geometry: { coordinates: [number, number][][] } }) => ({
-    name: f.properties.name,
-    ring: f.geometry.coordinates[0],
-  }));
+async function loadAreas(file: string): Promise<District[]> {
+  const json = await (await fetch(BASE + file)).json();
+  return json.features.map(
+    (f: { properties: { name: string; code: string }; geometry: { coordinates: [number, number][][] } }) => ({
+      name: f.properties.name,
+      code: f.properties.code,
+      ring: f.geometry.coordinates[0],
+    }),
+  );
 }
+export const loadDistricts = () => loadAreas("seoul_municipalities_geo_simple.json"); // 25 구
+export const loadDongs = () => loadAreas("seoul_submunicipalities_geo_simple.json"); // 423 동
 
-// Which district each grid cell belongs to (-1 = outside Seoul).
-export function districtOfCells(t: Terrain, districts: District[]): Int8Array {
-  const out = new Int8Array(t.cols * t.rows).fill(-1);
+// Which area each grid cell belongs to (-1 = outside Seoul).
+export function districtOfCells(t: Terrain, districts: District[]): Int16Array {
+  const out = new Int16Array(t.cols * t.rows).fill(-1);
   const boxes = districts.map((d) => {
     const lons = d.ring.map((p) => p[0]), lats = d.ring.map((p) => p[1]);
     return [Math.min(...lons), Math.max(...lons), Math.min(...lats), Math.max(...lats)];

@@ -12,6 +12,17 @@ const KM = 1000;
 
 export type Spot = { name: string; col: number; row: number; score: number };
 
+// What is drawn on the map. Each one has a checkbox in the panel.
+export type Show = {
+  water: boolean; // 득수: rivers and the Han, blue
+  top: boolean; // 명당 TOP 10: gold pillars
+  traditional: boolean; // 전통 명당: white cones
+  guBorders: boolean; // 구 borders: cyan lines + names
+  dongBorders: boolean; // 동 borders: thin white lines
+  streets: boolean; // OpenStreetMap streets
+  landmarks: boolean; // modern buildings
+};
+
 // Score 0–1 → colour: dark ground → green → yellow → red (명당). Same stops as the legend.
 export const COLOR_STOPS = [
   [0.0, 0.12, 0.13, 0.16],
@@ -122,8 +133,8 @@ function Building({ b, base }: { b: Landmark; base: THREE.Vector3 }) {
 }
 
 export function Scene({
-  terrain, values, isWater, traditional, topSpots, picked, pickedScore, onPick,
-  showModern, mapOpacity, streetMap, districts, districtLabels,
+  terrain, values, isWater, traditional, topSpots, picked, pickedScore, onPick, onPickPlace,
+  show, mapOpacity, streetMap, districts, dongs, districtLabels,
 }: {
   terrain: Terrain;
   values: Float32Array;
@@ -133,10 +144,12 @@ export function Scene({
   picked: { col: number; row: number } | null;
   pickedScore: number | null;
   onPick: (col: number, row: number) => void;
-  showModern: boolean;
+  onPickPlace: (name: string, col: number, row: number) => void;
+  show: Show;
   mapOpacity: number;
   streetMap: { canvas: HTMLCanvasElement; uv: Float32Array } | null;
   districts: District[];
+  dongs: District[];
   districtLabels: Spot[];
 }) {
   const { cols, rows, cellMeters, height } = terrain;
@@ -190,27 +203,35 @@ export function Scene({
     for (let i = 0; i < values.length; i++) if (!isWater[i]) max = Math.max(max, values[i]);
     const c = new THREE.Color();
     for (let i = 0; i < values.length; i++) {
-      if (isWater[i]) c.setRGB(0.2, 0.42, 0.7);
+      if (isWater[i] && show.water) c.setRGB(0.2, 0.42, 0.7);
+      else if (isWater[i]) colorFor(0, c);
       else colorFor(values[i] / (max || 1), c);
       attr.setXYZ(i, c.r, c.g, c.b);
     }
     attr.needsUpdate = true;
-  }, [geometry, values, isWater]);
+  }, [geometry, values, isWater, show.water]);
 
   // District borders as lines draped over the ground.
-  const borderLines = useMemo(
-    () =>
-      districts.map((d) => {
-        const pts = d.ring.map(([lon, lat]) => latLonPoint(lat, lon, 0.04));
-        const line = new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints(pts),
-          new THREE.LineBasicMaterial({ color: "#7fe8ff", transparent: true, opacity: 0.85 }),
-        );
-        return { name: d.name, line };
-      }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [districts, terrain],
-  );
+  const makeLines = (areas: District[], color: string, opacity: number) =>
+    areas.map((d) => {
+      const pts = d.ring.map(([lon, lat]) => latLonPoint(lat, lon, 0.04));
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color, transparent: true, opacity }),
+      );
+      return { name: d.code, line };
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const borderLines = useMemo(() => makeLines(districts, "#7fe8ff", 0.85), [districts, terrain]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const dongLines = useMemo(() => makeLines(dongs, "#ffffff", 0.22), [dongs, terrain]);
+
+  // Clicking a building or a cone picks that place by name.
+  const pickPlace = (name: string, lat: number, lon: number) => (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    const { col, row } = latLonToCell(terrain, lat, lon);
+    onPickPlace(name, col, row);
+  };
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
@@ -229,7 +250,7 @@ export function Scene({
       </mesh>
 
       {/* Top 명당 spots: pillars of light with their rank and score. */}
-      {topSpots.map((s, k) => (
+      {show.top && topSpots.map((s, k) => (
         <group key={`top-${k}`}>
           <Beacon position={cellPoint(s.col, s.row)} rank={k + 1} />
           <Label
@@ -242,8 +263,8 @@ export function Scene({
       ))}
 
       {/* Traditional 명당 (palaces, royal tombs): white cones. */}
-      {traditional.map((m) => (
-        <group key={m.name}>
+      {show.traditional && traditional.map((m) => (
+        <group key={m.name} onClick={(e) => { e.stopPropagation(); onPickPlace(m.name, m.col, m.row); }}>
           <mesh position={cellPoint(m.col, m.row, 0.3)}>
             <coneGeometry args={[0.12, 0.5, 12]} />
             <meshBasicMaterial color="#ffffff" />
@@ -253,7 +274,7 @@ export function Scene({
       ))}
 
       {/* Modern Seoul: street map, district borders and names, landmark buildings. */}
-      {showModern && mapGeometry && mapTexture && (
+      {show.streets && mapGeometry && mapTexture && (
         <mesh geometry={mapGeometry} raycast={() => null} renderOrder={1}>
           <meshBasicMaterial
             map={mapTexture}
@@ -266,8 +287,9 @@ export function Scene({
           />
         </mesh>
       )}
-      {showModern && borderLines.map((b) => <primitive key={b.name} object={b.line} />)}
-      {showModern &&
+      {show.dongBorders && dongLines.map((b) => <primitive key={b.name} object={b.line} />)}
+      {show.guBorders && borderLines.map((b) => <primitive key={b.name} object={b.line} />)}
+      {show.guBorders &&
         districtLabels.map((d) => (
           <Label
             key={d.name}
@@ -277,9 +299,9 @@ export function Scene({
             color="#7fe8ff"
           />
         ))}
-      {showModern &&
+      {show.landmarks &&
         MODERN_LANDMARKS.map((b) => (
-          <group key={b.name}>
+          <group key={b.name} onClick={pickPlace(b.name, b.lat, b.lon)}>
             <Building b={b} base={latLonPoint(b.lat, b.lon)} />
             <Label
               text={b.name}
