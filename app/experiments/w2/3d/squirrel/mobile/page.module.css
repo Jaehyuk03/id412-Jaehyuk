@@ -1,0 +1,44 @@
+.pad {
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(#bfe3ff, #9bd17a);
+  touch-action: none; /* no scroll, no pinch zoom: every touch is ours */
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.canvas {
+  pointer-events: none; /* the touches go to .pad */
+}
+
+.status {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  margin: 0;
+  font: 14px ui-monospace, Menlo, monospace;
+  color: #355;
+}
+
+.message {
+  position: absolute;
+  top: 25%;
+  left: 0;
+  right: 0;
+  margin: 0;
+  text-align: center;
+  font: bold 32px system-ui, sans-serif;
+  color: white;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 32px;
+  margin: 0;
+  text-align: center;
+  font: 16px system-ui, sans-serif;
+  color: #234;
+}
