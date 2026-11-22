@@ -18,4 +18,4 @@ A 3D squirrel stands in the middle of the laptop screen. On the phone you hold a
 pnpm dev → open /screen and click the /mobile link (mouse works for testing). With a phone: pnpm dev:mobile, accept the warning at :4000 and :3000 on the phone, same Wi-Fi.
 
 ## Status / next
-Both pages render; throws sent from a script give miss / too short / Nice / Great / Excellent and hearts. Not yet tried with a real finger. The flick speeds are guesses: tune MIN_FLICK / MAX_FLICK on a real phone. Next: the squirrel hops left and right to dodge.
+Both pages render; throws sent from a script give miss, too short, and Nice (+ curveball) with hearts. Not yet tried with a real finger. The flick speeds are guesses: tune MIN_FLICK / MAX_FLICK on a real phone. Next: the squirrel hops left and right to dodge.
