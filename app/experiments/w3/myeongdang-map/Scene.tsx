@@ -1,7 +1,7 @@
 "use client";
 
 import { OrbitControls } from "@react-three/drei";
-import { useFrame, type ThreeEvent } from "@react-three/fiber";
+import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { MODERN_LANDMARKS, type District, type Landmark } from "./modern";
@@ -21,6 +21,7 @@ export type Show = {
   dongBorders: boolean; // 동 borders: thin white lines
   streets: boolean; // OpenStreetMap streets
   landmarks: boolean; // modern buildings
+  deals: boolean; // live apartment sales: magenta bars
 };
 
 // Score 0–1 → colour: dark ground → green → yellow → red (명당). Same stops as the legend.
@@ -31,7 +32,7 @@ export const COLOR_STOPS = [
   [0.8, 0.95, 0.45, 0.15],
   [1.0, 0.85, 0.1, 0.1],
 ];
-function colorFor(v: number, out: THREE.Color) {
+export function colorFor(v: number, out: THREE.Color) {
   for (let k = 1; k < COLOR_STOPS.length; k++) {
     if (v <= COLOR_STOPS[k][0] || k === COLOR_STOPS.length - 1) {
       const [a, ...ca] = COLOR_STOPS[k - 1];
@@ -39,6 +40,54 @@ function colorFor(v: number, out: THREE.Color) {
       const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
       return out.setRGB(ca[0] + (cb[0] - ca[0]) * t, ca[1] + (cb[1] - ca[1]) * t, ca[2] + (cb[2] - ca[2]) * t);
     }
+  }
+  return out;
+}
+
+// One colour per cell for a 0–1 layer (scaled to its own maximum). Water is blue when shown.
+export function paint(values: Float32Array, isWater: Uint8Array, showWater = true) {
+  let max = 0;
+  for (let i = 0; i < values.length; i++) if (!isWater[i]) max = Math.max(max, values[i]);
+  const out = new Float32Array(values.length * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < values.length; i++) {
+    if (isWater[i] && showWater) c.setRGB(0.2, 0.42, 0.7);
+    else colorFor(isWater[i] ? 0 : values[i] / (max || 1), c);
+    out.set([c.r, c.g, c.b], i * 3);
+  }
+  return out;
+}
+
+// 풍수 vs 현대 in one colour: each score is ranked against all land (0–1), then
+//   both high → gold, 풍수 only → green, 현대 only → magenta, both low → dark.
+export const COMPARE_KEY = [
+  { label: "둘 다 명당", color: "#ffcc33" },
+  { label: "풍수만 명당", color: "#33cc77" },
+  { label: "현대만 명당", color: "#e040a0" },
+  { label: "둘 다 아님", color: "#22262e" },
+];
+export function rankOf(values: Float32Array, isWater: Uint8Array) {
+  const idx = Array.from(values.keys()).filter((i) => !isWater[i]).sort((a, b) => values[a] - values[b]);
+  const r = new Float32Array(values.length);
+  idx.forEach((i, k) => (r[i] = k / (idx.length - 1 || 1)));
+  return r;
+}
+export function paintCompare(a: Float32Array, b: Float32Array, isWater: Uint8Array, showWater = true) {
+  const ra = rankOf(a, isWater), rb = rankOf(b, isWater);
+  const [both, onlyA, onlyB, none] = COMPARE_KEY.map((k) => new THREE.Color(k.color));
+  const out = new Float32Array(a.length * 3);
+  const c = new THREE.Color(), top = new THREE.Color();
+  for (let i = 0; i < a.length; i++) {
+    if (isWater[i]) {
+      c.setRGB(showWater ? 0.2 : 0.13, showWater ? 0.42 : 0.15, showWater ? 0.7 : 0.18);
+    } else {
+      const x = ra[i], y = rb[i];
+      // bilinear mix of the four corner colours
+      c.copy(none).lerp(onlyA, x);
+      top.copy(onlyB).lerp(both, x);
+      c.lerp(top, y);
+    }
+    out.set([c.r, c.g, c.b], i * 3);
   }
   return out;
 }
@@ -95,6 +144,26 @@ function Beacon({ position, rank }: { position: THREE.Vector3; rank: number }) {
   );
 }
 
+// One apartment sale. Height: price per m² (3,000만원/m² ≈ 0.8 units).
+function DealBar({ position, perM2, fresh, onClick }: {
+  position: THREE.Vector3; perM2: number; fresh: boolean; onClick: () => void;
+}) {
+  const ref = useRef<THREE.Mesh>(null);
+  const h = Math.max(0.03, (perM2 / 3000) * 0.8);
+  useFrame(({ clock }) => {
+    if (!ref.current) return;
+    const m = ref.current.material as THREE.MeshBasicMaterial;
+    m.opacity = fresh ? 0.6 + 0.4 * Math.sin(clock.elapsedTime * 6) : 0.85;
+  });
+  return (
+    <mesh ref={ref} position={[position.x, position.y + h / 2, position.z]}
+      onClick={(e) => { e.stopPropagation(); onClick(); }}>
+      <boxGeometry args={[0.035, h, 0.035]} />
+      <meshBasicMaterial color={fresh ? "#ffffff" : "#e040a0"} transparent />
+    </mesh>
+  );
+}
+
 // One modern building, made of simple shapes at its real height.
 function Building({ b, base }: { b: Landmark; base: THREE.Vector3 }) {
   const h = (b.height / KM) * EXAGGERATE;
@@ -133,16 +202,19 @@ function Building({ b, base }: { b: Landmark; base: THREE.Vector3 }) {
 }
 
 export function Scene({
-  terrain, values, isWater, traditional, topSpots, picked, pickedScore, onPick, onPickPlace,
+  terrain, colors, isWater, deals, newDeals, onPickDeal, traditional, topSpots, picked, pickedLabel, onPick, onPickPlace,
   show, mapOpacity, streetMap, districts, dongs, districtLabels,
 }: {
   terrain: Terrain;
-  values: Float32Array;
+  colors: Float32Array; // r, g, b per cell (from paint or paintCompare)
   isWater: Uint8Array;
+  deals: { col: number; row: number; perM2: number; label: string }[]; // live apartment sales
+  newDeals: Set<number>; // indexes of deals that arrived in the last refresh
+  onPickDeal: (k: number) => void;
   traditional: Spot[];
   topSpots: Spot[];
   picked: { col: number; row: number } | null;
-  pickedScore: number | null;
+  pickedLabel: string | null;
   onPick: (col: number, row: number) => void;
   onPickPlace: (name: string, col: number, row: number) => void;
   show: Show;
@@ -153,6 +225,12 @@ export function Scene({
   districtLabels: Spot[];
 }) {
   const { cols, rows, cellMeters, height } = terrain;
+  // Back to the usual view (after the exploded view moved the camera).
+  const camera = useThree((st) => st.camera);
+  useEffect(() => {
+    camera.position.set(0, 22, 28);
+    camera.lookAt(0, 0, 0);
+  }, [camera]);
   const widthKm = (cols * cellMeters) / KM;
   const depthKm = (rows * cellMeters) / KM;
 
@@ -199,17 +277,9 @@ export function Scene({
   // Recolour when the layer or the weights change.
   useEffect(() => {
     const attr = geometry.attributes.color as THREE.BufferAttribute;
-    let max = 0;
-    for (let i = 0; i < values.length; i++) if (!isWater[i]) max = Math.max(max, values[i]);
-    const c = new THREE.Color();
-    for (let i = 0; i < values.length; i++) {
-      if (isWater[i] && show.water) c.setRGB(0.2, 0.42, 0.7);
-      else if (isWater[i]) colorFor(0, c);
-      else colorFor(values[i] / (max || 1), c);
-      attr.setXYZ(i, c.r, c.g, c.b);
-    }
+    (attr.array as Float32Array).set(colors);
     attr.needsUpdate = true;
-  }, [geometry, values, isWater, show.water]);
+  }, [geometry, colors]);
 
   // District borders as lines draped over the ground.
   const makeLines = (areas: District[], color: string, opacity: number) =>
@@ -318,9 +388,9 @@ export function Scene({
             <sphereGeometry args={[0.16, 16, 16]} />
             <meshBasicMaterial color="#00e5ff" />
           </mesh>
-          {pickedScore !== null && (
+          {pickedLabel && (
             <Label
-              text={`${Math.round(pickedScore * 100)}점`}
+              text={pickedLabel}
               position={cellPoint(picked.col, picked.row, 1.1)}
               size={0.8}
               color="#00e5ff"
@@ -328,6 +398,13 @@ export function Scene({
           )}
         </>
       )}
+
+      {/* Live apartment sales: a bar per sale, taller = more expensive per m². New ones pulse. */}
+      {show.deals &&
+        deals.map((d, k) => (
+          <DealBar key={k} position={cellPoint(d.col, d.row)} perM2={d.perM2} fresh={newDeals.has(k)}
+            onClick={() => onPickDeal(k)} />
+        ))}
 
       <OrbitControls makeDefault maxPolarAngle={Math.PI / 2.2} />
     </>

@@ -1,22 +1,25 @@
 "use client";
 
 import { Canvas } from "@react-three/fiber";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { MODERN, computeModern, modernTotal, type Deal, type ModernData, type ModernKey, type ModernScores, type School } from "./capital";
+import { Exploded, type Sheet } from "./Exploded";
 import { CRITERIA, computeScores, totalScore, type CriterionKey, type Scores, type Weights } from "./fengshui";
 import { districtOfCells, loadDistricts, loadDongs, loadStreetMap, type District } from "./modern";
-import { COLOR_STOPS, Scene, type Show, type Spot } from "./Scene";
+import { COLOR_STOPS, COMPARE_KEY, paint, paintCompare, Scene, type Show, type Spot } from "./Scene";
 import { cellToLatLon, latLonToCell, loadTerrain, type Terrain } from "./terrain";
 import styles from "./page.module.css";
 
-// 명당 지도: real elevation of Seoul, scored by the five traditional 풍수 criteria,
-// with modern Seoul (districts, street map, landmarks) as a layer you can turn on.
+// 명당 지도: Seoul scored twice — by the five 풍수 criteria (terrain) and by five modern, capital
+// criteria (live open data) — and checked against live apartment sales.
 
 const SEOUL = { west: 126.76, east: 127.19, south: 37.41, north: 37.72 };
 const CELL_METERS = 100;
-const TOP_COUNT = 10; // how many top 명당 get a pillar of light
+const TOP_COUNT = 10;
 const TOP_SPACING = 15; // cells (1.5 km) between two top spots
+const DONG_COUNT = 20;
+const DEALS_EVERY = 60_000; // ask for new apartment sales every minute
 
-// Places tradition calls 명당 — used to check whether the numbers agree.
 const TRADITIONAL = [
   { name: "경복궁", lat: 37.5796, lon: 126.977 },
   { name: "창덕궁", lat: 37.5794, lon: 126.991 },
@@ -25,23 +28,29 @@ const TRADITIONAL = [
   { name: "헌릉", lat: 37.4642, lon: 127.082 },
 ];
 
-const DONG_COUNT = 20; // how many 동 in the ranking
-
-// What the ground colour means for each layer.
+// Layers: "fs:<key>" = 풍수, "mo:<key>" = 현대, "compare" = both in one colour.
+type Layer = string;
 const LAYER_HELP: Record<string, string> = {
-  total: "다섯 기준의 가중 평균. 붉을수록 명당.",
-  dragon: "간룡: 등 뒤로 산줄기가 끊김 없이 높아질수록 붉음.",
-  wind: "장풍: 뒤·양옆은 높고 앞은 트였을수록 붉음.",
-  water: "득수: 물이 300 m 안팎에 있고 앞쪽에 있을수록 붉음.",
-  spot: "정혈: 완만하고(3–12°) 마르고 살짝 솟은 곳일수록 붉음.",
-  facing: "좌향: 남향일수록 붉음, 북향일수록 어두움.",
+  "fs:total": "풍수 다섯 기준의 가중 평균. 붉을수록 명당.",
+  "fs:dragon": "간룡: 등 뒤로 산줄기가 끊김 없이 높아질수록 붉음.",
+  "fs:wind": "장풍: 뒤·양옆은 높고 앞은 트였을수록 붉음.",
+  "fs:water": "득수: 물이 300 m 안팎, 앞쪽에 있을수록 붉음.",
+  "fs:spot": "정혈: 완만하고(3–12°) 마르고 살짝 솟은 곳일수록 붉음.",
+  "fs:facing": "좌향: 남향일수록 붉음.",
+  "mo:total": "현대 다섯 기준의 가중 평균. 붉을수록 명당.",
+  "mo:jobs": "일자리: 강남·광화문·여의도에 가까울수록 붉음 (직선거리).",
+  "mo:station": "역세권: 지하철역 300 m 안이면 최고, 1.2 km 밖이면 0. 환승역은 더 멀리까지.",
+  "mo:school": "학군: 반경 1 km 안의 입시·교과 학원(70%)과 중·고등학교(30%).",
+  "mo:view": "한강·남향: 한강에 가까울수록(70%), 남향일수록(30%) 붉음.",
+  "mo:life": "생활: 반경 800 m 안의 병원·의원·슈퍼마켓·편의점.",
+  compare: "풍수 순위와 현대 순위를 한 색으로. 노랑 = 둘 다, 초록 = 풍수만, 자홍 = 현대만.",
 };
 
-// The checkboxes for what is drawn on the map, with the colour each one uses.
 const SHOW_ITEMS: { key: keyof Show; label: string; swatch: string; group: string }[] = [
-  { key: "water", label: "물 (하천·한강) · 득수", swatch: "#336bb3", group: "풍수" },
-  { key: "top", label: "명당 TOP 10 빛기둥", swatch: "#ffd54a", group: "풍수" },
-  { key: "traditional", label: "전통 명당 (궁궐·왕릉)", swatch: "#ffffff", group: "풍수" },
+  { key: "water", label: "물 (하천·한강)", swatch: "#336bb3", group: "지도" },
+  { key: "top", label: "TOP 10 빛기둥", swatch: "#ffd54a", group: "지도" },
+  { key: "traditional", label: "전통 명당 (궁궐·왕릉)", swatch: "#ffffff", group: "지도" },
+  { key: "deals", label: "실거래 (실시간, ㎡당 가격 높이)", swatch: "#e040a0", group: "지도" },
   { key: "guBorders", label: "구 경계·이름", swatch: "#7fe8ff", group: "현대 서울" },
   { key: "dongBorders", label: "동 경계", swatch: "rgba(255,255,255,0.4)", group: "현대 서울" },
   { key: "streets", label: "도로 지도", swatch: "#8a8f99", group: "현대 서울" },
@@ -53,31 +62,59 @@ const LEGEND = `linear-gradient(to right, ${COLOR_STOPS.map(
   ([t, r, g, b]) => `rgb(${r * 255},${g * 255},${b * 255}) ${t * 100}%`,
 ).join(", ")})`;
 
-type Layer = "total" | CriterionKey;
+// "상계3·4동" → "상계", "종로1가" → "종로", "쌍문동" → "쌍문": lets 법정동 (sales) meet 행정동 (borders).
+const baseName = (n: string) => n.replace(/[\d·,.]+가?동$/, "").replace(/\d+가$/, "").replace(/동$/, "");
+
+// Spearman rank correlation of two lists (−1 … 1).
+function spearman(a: number[], b: number[]) {
+  const rank = (v: number[]) => {
+    const order = v.map((x, i) => [x, i]).sort((p, q) => p[0] - q[0]);
+    const r = new Array(v.length);
+    order.forEach(([, i], k) => (r[i] = k));
+    return r;
+  };
+  const ra = rank(a), rb = rank(b), n = a.length;
+  const d2 = ra.reduce((s, x, i) => s + (x - rb[i]) ** 2, 0);
+  return 1 - (6 * d2) / (n * (n * n - 1));
+}
+
+const money = (manwon: number) => (manwon >= 10000 ? `${(manwon / 10000).toFixed(1)}억` : `${manwon.toLocaleString()}만`);
 
 export default function MyeongdangMap() {
   const [terrain, setTerrain] = useState<Terrain | null>(null);
-  const [scores, setScores] = useState<Scores | null>(null);
+  const [fs, setFs] = useState<Scores | null>(null);
   const [districts, setDistricts] = useState<District[]>([]);
   const [cellDistrict, setCellDistrict] = useState<Int16Array | null>(null);
   const [dongs, setDongs] = useState<District[]>([]);
   const [cellDong, setCellDong] = useState<Int16Array | null>(null);
   const [streetMap, setStreetMap] = useState<{ canvas: HTMLCanvasElement; uv: Float32Array } | null>(null);
+  const [places, setPlaces] = useState<ModernData | null>(null);
+  const [schools, setSchools] = useState<School[] | null>(null);
+  const [deals, setDeals] = useState<Deal[]>([]);
+  const [dealsAt, setDealsAt] = useState("");
+  const [newIds, setNewIds] = useState<Set<string>>(new Set());
+  const seenIds = useRef<Set<string> | null>(null);
+  const newestDay = useRef("");
+  const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const [layer, setLayer] = useState<Layer>("total");
-  const [weights, setWeights] = useState<Weights>({ dragon: 1, wind: 1, water: 1, spot: 1, facing: 1 });
-  const [picked, setPicked] = useState<{ col: number; row: number; name?: string } | null>(null);
+
+  const [layer, setLayer] = useState<Layer>("fs:total");
+  const [fsWeights, setFsWeights] = useState<Weights>({ dragon: 1, wind: 1, water: 1, spot: 1, facing: 1 });
+  const [moWeights, setMoWeights] = useState<Record<ModernKey, number>>({ jobs: 1, station: 1, school: 1, view: 1, life: 1 });
+  const [picked, setPicked] = useState<{ col: number; row: number; name?: string; deal?: Deal } | null>(null);
   const [show, setShow] = useState<Show>({
-    water: true, top: true, traditional: true, guBorders: true, dongBorders: false, streets: true, landmarks: true,
+    water: true, top: true, traditional: true, deals: true, guBorders: true, dongBorders: false, streets: false, landmarks: true,
   });
   const [mapOpacity, setMapOpacity] = useState(0.45);
+  const [exploded, setExploded] = useState(false);
+  const [hoverSheet, setHoverSheet] = useState<string | null>(null);
 
-  // Load the elevation, compute the five criteria, then load modern Seoul on top.
+  // 1. Terrain → 풍수 scores → borders → street map. 2. Live places + schools. 3. Live sales, every minute.
   useEffect(() => {
     loadTerrain(SEOUL, CELL_METERS)
       .then(async (t) => {
         setTerrain(t);
-        setScores(computeScores(t));
+        setFs(computeScores(t));
         const ds = await loadDistricts();
         setDistricts(ds);
         setCellDistrict(districtOfCells(t, ds));
@@ -87,12 +124,71 @@ export default function MyeongdangMap() {
         setStreetMap(await loadStreetMap(t));
       })
       .catch((e) => setError(String(e)));
+    fetch("/experiments/w3/myeongdang-map/schools.json").then((r) => r.json()).then(setSchools);
+    setStatus("지하철·상가 정보를 실시간으로 받는 중… (처음엔 30초쯤)");
+    fetch("/api/myeongdang-map?data=places")
+      .then((r) => r.json())
+      .then((d) => (d.error ? setStatus("현대 데이터 오류: " + d.error) : (setPlaces(d), setStatus(""))))
+      .catch((e) => setStatus("현대 데이터 오류: " + String(e)));
+
+    const loadDeals = () =>
+      fetch("/api/myeongdang-map?data=deals")
+        .then((r) => r.json())
+        .then((d: { fetchedAt: string; deals: Deal[]; error?: string }) => {
+          if (d.error) return;
+          // "New" = never seen before and contracted no earlier than the newest day already seen.
+          // (Reports of the same day come back in a different order each call, so the window shifts.)
+          const seen = seenIds.current;
+          if (seen) {
+            const fresh = d.deals.filter((x) => !seen.has(x.id) && x.day >= newestDay.current);
+            setNewIds(new Set(fresh.map((x) => x.id)));
+          }
+          seenIds.current = new Set([...(seen ?? []), ...d.deals.map((x) => x.id)]);
+          newestDay.current = d.deals.reduce((m, x) => (x.day > m ? x.day : m), newestDay.current);
+          setDeals(d.deals);
+          setDealsAt(d.fetchedAt);
+        })
+        .catch(() => {});
+    loadDeals();
+    const timer = setInterval(loadDeals, DEALS_EVERY);
+    return () => clearInterval(timer);
   }, []);
 
-  const total = useMemo(() => (scores ? totalScore(scores, weights) : null), [scores, weights]);
-  const values = layer === "total" ? total : scores?.[layer];
+  const mo: ModernScores | null = useMemo(
+    () => (terrain && fs && places && schools ? computeModern(terrain, fs, places, schools) : null),
+    [terrain, fs, places, schools],
+  );
+  const fsTotal = useMemo(() => (fs ? totalScore(fs, fsWeights) : null), [fs, fsWeights]);
+  const moTotal = useMemo(() => (mo ? modernTotal(mo, moWeights) : null), [mo, moWeights]);
 
-  // "종로구 부암동" for a cell.
+  const valuesFor = (key: Layer): Float32Array | null => {
+    if (key === "fs:total") return fsTotal;
+    if (key === "mo:total" || key === "compare") return moTotal;
+    if (key.startsWith("fs:")) return fs?.[key.slice(3) as CriterionKey] ?? null;
+    if (key.startsWith("mo:")) return mo?.[key.slice(3) as ModernKey] ?? null;
+    return null;
+  };
+  const values = valuesFor(layer) ?? fsTotal;
+  const system = layer.startsWith("fs:") ? "풍수" : "현대";
+
+  const colors = useMemo(() => {
+    if (!fs || !values) return null;
+    if (layer === "compare" && fsTotal && moTotal) return paintCompare(fsTotal, moTotal, fs.isWater, show.water);
+    return paint(values, fs.isWater, show.water);
+  }, [fs, values, layer, fsTotal, moTotal, show.water]);
+
+  // Ranking helper: "top x %" of all land cells.
+  const sortedOf = (v: Float32Array | null) => (v && fs ? v.filter((_, i) => !fs.isWater[i]).sort() : null);
+  const fsSorted = useMemo(() => sortedOf(fsTotal), [fsTotal, fs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const moSorted = useMemo(() => sortedOf(moTotal), [moTotal, fs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const valSorted = useMemo(() => sortedOf(values), [values, fs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const topPercent = (sorted: Float32Array | null, v: number) => {
+    if (!sorted) return 0;
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (sorted[m] < v) lo = m + 1; else hi = m; }
+    return Math.max(1, Math.round(100 - (lo / sorted.length) * 100));
+  };
+
   const placeName = (i: number) => {
     if (!cellDong || cellDong[i] < 0) return cellDistrict && cellDistrict[i] >= 0 ? districts[cellDistrict[i]].name : "";
     const dong = dongs[cellDong[i]];
@@ -100,12 +196,41 @@ export default function MyeongdangMap() {
     return `${gu ? gu.name + " " : ""}${dong.name}`;
   };
 
-  // Best spots: highest score first, skipping anything too close to a spot already chosen.
-  // Only cells inside Seoul count, once the district borders are loaded.
+  // Centre cell of every 동 and 구, used for labels and to place sales.
+  const centres = useMemo(() => {
+    if (!terrain || !cellDong || !cellDistrict) return null;
+    const make = (cells: Int16Array, n: number) => {
+      const sc = new Float64Array(n), sr = new Float64Array(n), cnt = new Int32Array(n);
+      for (let i = 0; i < cells.length; i++) {
+        const k = cells[i];
+        if (k < 0) continue;
+        sc[k] += i % terrain.cols; sr[k] += Math.floor(i / terrain.cols); cnt[k]++;
+      }
+      return Array.from({ length: n }, (_, k) => ({ col: Math.round(sc[k] / (cnt[k] || 1)), row: Math.round(sr[k] / (cnt[k] || 1)) }));
+    };
+    return { dong: make(cellDong, dongs.length), gu: make(cellDistrict, districts.length) };
+  }, [terrain, cellDong, cellDistrict, dongs, districts]);
+
+  // Where each sale goes: its 법정동 matched to a 행정동 of the same 구, else the 구 centre. Small jitter.
+  const dealPoints = useMemo(() => {
+    if (!centres) return [];
+    return deals.map((d) => {
+      const gu = districts.find((g) => g.name === d.gu);
+      const base = baseName(d.dong);
+      let k = gu ? dongs.findIndex((x) => x.code.startsWith(gu.code) && baseName(x.name) === base) : -1;
+      if (k < 0 && gu) k = dongs.findIndex((x) => x.code.startsWith(gu.code) && baseName(x.name).startsWith(base));
+      const c = k >= 0 ? centres.dong[k] : gu ? centres.gu[districts.indexOf(gu)] : { col: -1, row: -1 };
+      let h = 0;
+      for (const ch of d.id) h = (h * 31 + ch.charCodeAt(0)) | 0;
+      return { col: c.col + ((h & 7) - 3), row: c.row + (((h >> 3) & 7) - 3), perM2: d.amount / d.area, label: d.name };
+    });
+  }, [deals, centres, districts, dongs]);
+  const newDealIndexes = useMemo(() => new Set(deals.flatMap((d, k) => (newIds.has(d.id) ? [k] : []))), [deals, newIds]);
+
   const topSpots: Spot[] = useMemo(() => {
-    if (!terrain || !scores || !values) return [];
+    if (!terrain || !fs || !values) return [];
     const order = Array.from(values.keys())
-      .filter((i) => !scores.isWater[i] && (!cellDistrict || cellDistrict[i] >= 0))
+      .filter((i) => !fs.isWater[i] && (!cellDistrict || cellDistrict[i] >= 0))
       .sort((a, b) => values[b] - values[a]);
     const spots: Spot[] = [];
     for (const i of order) {
@@ -115,128 +240,158 @@ export default function MyeongdangMap() {
       if (spots.length === TOP_COUNT) break;
     }
     return spots;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [terrain, scores, values, cellDistrict, districts, cellDong, dongs]);
+  }, [terrain, fs, values, cellDistrict, districts, cellDong, dongs]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Each district: average score, and its centre (for the label).
-  const districtStats: Spot[] = useMemo(() => {
-    if (!terrain || !scores || !values || !cellDistrict) return [];
-    return districts
-      .map((d, k) => {
-        let sum = 0, n = 0, sc = 0, sr = 0;
-        for (let i = 0; i < values.length; i++) {
-          if (cellDistrict[i] !== k) continue;
-          sc += i % terrain.cols; sr += Math.floor(i / terrain.cols); n++;
-          if (!scores.isWater[i]) sum += values[i];
-        }
-        return { name: d.name, col: Math.round(sc / n), row: Math.round(sr / n), score: n ? sum / n : 0 };
-      })
-      .sort((a, b) => b.score - a.score);
-  }, [terrain, scores, values, cellDistrict, districts]);
-
-  // Each 동: average score of its land cells. The best DONG_COUNT, highest first.
-  const dongStats = useMemo(() => {
-    if (!terrain || !scores || !values || !cellDong) return [];
-    const sum = new Float64Array(dongs.length), n = new Int32Array(dongs.length);
-    const sc = new Float64Array(dongs.length), sr = new Float64Array(dongs.length);
-    for (let i = 0; i < values.length; i++) {
-      const d = cellDong[i];
-      if (d < 0 || scores.isWater[i]) continue;
-      sum[d] += values[i]; n[d]++; sc[d] += i % terrain.cols; sr[d] += Math.floor(i / terrain.cols);
-    }
-    return dongs
-      .map((d, k) => {
-        const gu = districts.find((g) => g.code === d.code.slice(0, 5));
-        return {
-          name: d.name, gu: gu?.name ?? "", score: n[k] ? sum[k] / n[k] : 0,
-          col: Math.round(sc[k] / (n[k] || 1)), row: Math.round(sr[k] / (n[k] || 1)), cells: n[k],
-        };
-      })
-      .filter((d) => d.cells >= 5) // skip tiny slivers
+  // Average score per area (구 labels, 동 ranking, market check).
+  const average = (cells: Int16Array | null, n: number, v: Float32Array | null) => {
+    if (!cells || !v || !fs) return [];
+    const sum = new Float64Array(n), cnt = new Int32Array(n);
+    for (let i = 0; i < v.length; i++) if (cells[i] >= 0 && !fs.isWater[i]) { sum[cells[i]] += v[i]; cnt[cells[i]]++; }
+    return Array.from({ length: n }, (_, k) => ({ score: cnt[k] ? sum[k] / cnt[k] : 0, cells: cnt[k] }));
+  };
+  const districtLabels: Spot[] = useMemo(() => {
+    if (!centres) return [];
+    return average(cellDistrict, districts.length, values).map((a, k) => ({ name: districts[k].name, ...centres.gu[k], score: a.score }));
+  }, [centres, cellDistrict, districts, values]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dongRanking = useMemo(() => {
+    if (!centres) return [];
+    return average(cellDong, dongs.length, values)
+      .map((a, k) => ({ ...a, name: dongs[k].name, gu: districts.find((g) => g.code === dongs[k].code.slice(0, 5))?.name ?? "", ...centres.dong[k] }))
+      .filter((d) => d.cells >= 5)
       .sort((a, b) => b.score - a.score)
       .slice(0, DONG_COUNT);
-  }, [terrain, scores, values, cellDong, dongs, districts]);
+  }, [centres, cellDong, dongs, districts, values]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // All land scores, sorted, to turn a score into "top x %".
-  const landSorted = useMemo(
-    () => (scores && values ? values.filter((_, i) => !scores.isWater[i]).sort() : null),
-    [scores, values],
-  );
-  const topPercent = (v: number) => {
-    if (!landSorted) return 0;
-    let lo = 0, hi = landSorted.length;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (landSorted[m] < v) lo = m + 1; else hi = m; }
-    return Math.max(1, Math.round(100 - (lo / landSorted.length) * 100));
-  };
+  // Check against the market: per 구, average 만원/m² of the live sales vs average 풍수 and 현대 score.
+  const market = useMemo(() => {
+    if (!deals.length || !cellDistrict) return null;
+    const fsAvg = average(cellDistrict, districts.length, fsTotal);
+    const moAvg = average(cellDistrict, districts.length, moTotal);
+    const rows = districts
+      .map((g, k) => {
+        const ds = deals.filter((d) => d.gu === g.name);
+        return { name: g.name, perM2: ds.reduce((s, d) => s + d.amount / d.area, 0) / (ds.length || 1), n: ds.length, fs: fsAvg[k]?.score ?? 0, mo: moAvg[k]?.score ?? 0 };
+      })
+      .filter((r) => r.n > 0)
+      .sort((a, b) => b.perM2 - a.perM2);
+    return {
+      rows,
+      fsR: spearman(rows.map((r) => r.fs), rows.map((r) => r.perM2)),
+      moR: moTotal ? spearman(rows.map((r) => r.mo), rows.map((r) => r.perM2)) : null,
+    };
+  }, [deals, cellDistrict, districts, fsTotal, moTotal]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Traditional 명당: their score and rank among all land cells (top x %).
   const traditional = useMemo(() => {
-    if (!terrain || !scores || !values) return [];
+    if (!terrain || !values) return [];
     return TRADITIONAL.map((l) => {
       const { col, row } = latLonToCell(terrain, l.lat, l.lon);
       const v = values[row * terrain.cols + col];
-      return { name: l.name, col, row, score: v, top: topPercent(v) };
+      return { name: l.name, col, row, score: v, top: topPercent(valSorted, v) };
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [terrain, scores, values, landSorted]);
+  }, [terrain, values, valSorted]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Exploded view sheets, bottom to top.
+  const sheets: Sheet[] = useMemo(() => {
+    if (!fs || !fsTotal) return [];
+    const list: Sheet[] = CRITERIA.map((c) => ({ key: `fs:${c.key}`, label: c.label, group: "풍수", colors: paint(fs[c.key], fs.isWater) }));
+    list.push({ key: "fs:total", label: "풍수 명당 (종합)", group: "풍수", colors: paint(fsTotal, fs.isWater) });
+    if (mo && moTotal) {
+      for (const m of MODERN) list.push({ key: `mo:${m.key}`, label: m.label, group: "현대", colors: paint(mo[m.key], fs.isWater) });
+      list.push({ key: "mo:total", label: "현대 명당 (종합)", group: "현대", colors: paint(moTotal, fs.isWater) });
+      list.push({ key: "compare", label: "비교: 풍수 vs 현대", group: "비교", colors: paintCompare(fsTotal, moTotal, fs.isWater) });
+    }
+    return list;
+  }, [fs, fsTotal, mo, moTotal]);
 
   const info = (() => {
-    if (!terrain || !scores || !total || !picked) return null;
-    const i = picked.row * terrain.cols + picked.col;
-    const { lat, lon } = cellToLatLon(terrain, picked.col, picked.row);
-    return { i, lat, lon, height: terrain.height[i], district: placeName(i) || "서울 밖", name: picked.name };
+    if (!terrain || !fs || !fsTotal || !picked) return null;
+    const row = Math.min(terrain.rows - 1, Math.max(0, picked.row)), col = Math.min(terrain.cols - 1, Math.max(0, picked.col));
+    const i = row * terrain.cols + col;
+    const { lat, lon } = cellToLatLon(terrain, col, row);
+    return { i, lat, lon, height: terrain.height[i], place: placeName(i) || "서울 밖", name: picked.name, deal: picked.deal };
   })();
-
-  const maxDong = dongStats[0]?.score || 1;
+  const pickedLabel = info && fs && !fs.isWater[info.i] && values ? `${Math.round(values[info.i] * 100)}점` : null;
+  const maxDong = dongRanking[0]?.score || 1;
+  const weights = system === "풍수" ? CRITERIA : MODERN;
+  const tab = layer === "compare" ? "compare" : layer.slice(0, 3);
 
   return (
     <main className={styles.container}>
-      {terrain && scores && values ? (
+      {terrain && fs && colors ? (
         <Canvas dpr={[1, 2]} camera={{ position: [0, 22, 28], fov: 45 }}>
           <color attach="background" args={["#0b0d10"]} />
-          <Scene
-            terrain={terrain}
-            values={values}
-            isWater={scores.isWater}
-            traditional={traditional}
-            topSpots={topSpots}
-            picked={picked}
-            pickedScore={info && !scores.isWater[info.i] ? values[info.i] : null}
-            onPick={(col, row) => setPicked({ col, row })}
-            onPickPlace={(name, col, row) => setPicked({ col, row, name })}
-            show={show}
-            mapOpacity={mapOpacity}
-            streetMap={streetMap}
-            districts={districts}
-            dongs={dongs}
-            districtLabels={districtStats}
-          />
+          {exploded ? (
+            <Exploded terrain={terrain} sheets={sheets} onHoverChange={setHoverSheet}
+              onPick={(k) => { setLayer(k); setExploded(false); }} />
+          ) : (
+            <Scene
+              terrain={terrain} colors={colors} isWater={fs.isWater}
+              deals={dealPoints} newDeals={newDealIndexes}
+              onPickDeal={(k) => setPicked({ col: dealPoints[k].col, row: dealPoints[k].row, name: deals[k].name, deal: deals[k] })}
+              traditional={traditional} topSpots={topSpots}
+              picked={picked} pickedLabel={pickedLabel}
+              onPick={(col, row) => setPicked({ col, row })}
+              onPickPlace={(name, col, row) => setPicked({ col, row, name })}
+              show={show} mapOpacity={mapOpacity} streetMap={streetMap}
+              districts={districts} dongs={dongs} districtLabels={districtLabels}
+            />
+          )}
         </Canvas>
       ) : (
         <p className={styles.loading}>{error || "서울 지형 불러오는 중…"}</p>
       )}
 
+      {/* Left: what to look at. */}
       <aside className={styles.panel}>
         <h1>명당 지도 · 서울</h1>
+        <div className={styles.tabs}>
+          {[["fs:", "fs:total", "풍수 명당"], ["mo:", "mo:total", "현대 명당"], ["compare", "compare", "비교"]].map(([t, k, label]) => (
+            <button key={k} disabled={k !== "fs:total" && !mo} className={tab === t ? styles.active : ""}
+              onClick={() => { setLayer(k); setExploded(false); }}>{label}</button>
+          ))}
+        </div>
+        <button className={`${styles.explode} ${exploded ? styles.active : ""}`} disabled={!sheets.length}
+          onClick={() => setExploded(!exploded)}>
+          {exploded ? "▼ 레이어 합치기" : "▲ 레이어 펼치기 (Exploded)"}
+        </button>
+
         <label>
           레이어
-          <select value={layer} onChange={(e) => setLayer(e.target.value as Layer)}>
-            <option value="total">명당 점수 (가중 합)</option>
-            {CRITERIA.map((c) => (
-              <option key={c.key} value={c.key}>{c.label}</option>
-            ))}
+          <select value={layer} onChange={(e) => setLayer(e.target.value)}>
+            <optgroup label="풍수">
+              <option value="fs:total">풍수 명당 (종합)</option>
+              {CRITERIA.map((c) => <option key={c.key} value={`fs:${c.key}`}>{c.label}</option>)}
+            </optgroup>
+            <optgroup label="현대 (자본)">
+              <option value="mo:total" disabled={!mo}>현대 명당 (종합)</option>
+              {MODERN.map((m) => <option key={m.key} value={`mo:${m.key}`} disabled={!mo}>{m.label}</option>)}
+            </optgroup>
+            <option value="compare" disabled={!mo}>비교: 풍수 vs 현대</option>
           </select>
         </label>
+        <p className={styles.small}>{LAYER_HELP[layer]}</p>
+        {status && <p className={styles.small}>{status}</p>}
 
-        <p className={styles.small}>{LAYER_HELP[layer]} 다섯 기준은 선이 아니라 땅의 색으로 보입니다.</p>
+        <h2>{system} 가중치</h2>
+        {weights.map((c) => {
+          const w = system === "풍수" ? fsWeights[c.key as CriterionKey] : moWeights[c.key as ModernKey];
+          const set = (v: number) =>
+            system === "풍수" ? setFsWeights({ ...fsWeights, [c.key]: v }) : setMoWeights({ ...moWeights, [c.key]: v });
+          return (
+            <label key={c.key} className={styles.slider}>
+              <span>{c.label}</span>
+              <input type="range" min={0} max={3} step={0.1} value={w} onChange={(e) => set(Number(e.target.value))} />
+              <b>{w.toFixed(1)}</b>
+            </label>
+          );
+        })}
 
-        {["풍수", "현대 서울"].map((group) => (
+        {["지도", "현대 서울"].map((group) => (
           <div key={group}>
-            <h2>지도에 보이는 것 · {group}</h2>
+            <h2>보이는 것 · {group}</h2>
             {SHOW_ITEMS.filter((it) => it.group === group).map((it) => (
               <label key={it.key} className={styles.toggle}>
-                <input type="checkbox" checked={show[it.key]}
-                  onChange={(e) => setShow({ ...show, [it.key]: e.target.checked })} />
+                <input type="checkbox" checked={show[it.key]} onChange={(e) => setShow({ ...show, [it.key]: e.target.checked })} />
                 <i className={styles.swatch} style={{ background: it.swatch }} />
                 {it.label}
               </label>
@@ -246,88 +401,139 @@ export default function MyeongdangMap() {
         {show.streets && (
           <label className={styles.slider}>
             <span>도로 지도 투명도</span>
-            <input type="range" min={0} max={1} step={0.05} value={mapOpacity}
-              onChange={(e) => setMapOpacity(Number(e.target.value))} />
+            <input type="range" min={0} max={1} step={0.05} value={mapOpacity} onChange={(e) => setMapOpacity(Number(e.target.value))} />
             <b>{Math.round(mapOpacity * 100)}</b>
           </label>
         )}
 
-        <h2>가중치</h2>
-        {CRITERIA.map((c) => (
-          <label key={c.key} className={styles.slider}>
-            <span>{c.label}</span>
-            <input type="range" min={0} max={3} step={0.1} value={weights[c.key]}
-              onChange={(e) => setWeights({ ...weights, [c.key]: Number(e.target.value) })} />
-            <b>{weights[c.key].toFixed(1)}</b>
-          </label>
-        ))}
-
-        <h2>전통 명당은 몇 위?</h2>
-        <ul className={styles.list}>
-          {traditional.map((m) => (
-            <li key={m.name}>{m.name} <b>상위 {m.top}%</b></li>
-          ))}
-        </ul>
-
-        {info && scores && total && (
+        {info && fsTotal && fs && (
           <>
             <h2>선택한 곳{info.name ? ` · ${info.name}` : ""}</h2>
-            <p className={styles.small}>{info.district}</p>
             <p className={styles.small}>
-              {info.lat.toFixed(4)}, {info.lon.toFixed(4)} · {Math.round(info.height)} m ·{" "}
-              {FACING_NAMES[Math.round(scores.facingDeg[info.i] / 45) % 8]}향 · 경사 {scores.slopeDeg[info.i].toFixed(1)}°
+              {info.place} · {Math.round(info.height)} m · {FACING_NAMES[Math.round(fs.facingDeg[info.i] / 45) % 8]}향 · 경사 {fs.slopeDeg[info.i].toFixed(1)}°
             </p>
-            {scores.isWater[info.i] ? (
-              <p className={styles.small}>물 (하천)</p>
-            ) : (
-              <ul className={styles.list}>
-                <li>명당 점수 <b>{(total[info.i] * 100).toFixed(0)} · 서울 상위 {topPercent(total[info.i])}%</b></li>
-                {CRITERIA.map((c) => (
-                  <li key={c.key}>{c.label} <b>{(scores[c.key][info.i] * 100).toFixed(0)}</b></li>
-                ))}
-              </ul>
+            {info.deal && (
+              <p className={styles.deal}>
+                {info.deal.gu} {info.deal.dong} {info.deal.name} · {info.deal.area}㎡ {info.deal.floor}층<br />
+                <b>{money(info.deal.amount)}원</b> ({Math.round(info.deal.amount / info.deal.area).toLocaleString()}만/㎡) · 계약{" "}
+                {info.deal.day.slice(4, 6)}/{info.deal.day.slice(6)}
+              </p>
+            )}
+            {fs.isWater[info.i] ? <p className={styles.small}>물 (하천)</p> : (
+              <div className={styles.cards}>
+                <div>
+                  <h3>풍수 <b>{Math.round(fsTotal[info.i] * 100)}</b></h3>
+                  <p className={styles.small}>서울 상위 {topPercent(fsSorted, fsTotal[info.i])}%</p>
+                  {CRITERIA.map((c) => <p key={c.key}>{c.label.split(" · ")[0]} <b>{Math.round(fs[c.key][info.i] * 100)}</b></p>)}
+                </div>
+                <div>
+                  <h3>현대 <b>{moTotal ? Math.round(moTotal[info.i] * 100) : "…"}</b></h3>
+                  <p className={styles.small}>{moTotal ? `서울 상위 ${topPercent(moSorted, moTotal[info.i])}%` : "불러오는 중"}</p>
+                  {mo && MODERN.map((m) => <p key={m.key}>{m.label.split(" · ")[0]} <b>{Math.round(mo[m.key][info.i] * 100)}</b></p>)}
+                </div>
+              </div>
             )}
           </>
         )}
+
+        <h2>전통 명당은 몇 위? ({system})</h2>
+        <ul className={styles.list}>
+          {traditional.map((m) => <li key={m.name}>{m.name} <b>상위 {m.top}%</b></li>)}
+        </ul>
         <p className={styles.small}>
-          고도: AWS Terrarium (SRTM) · 100 m 격자 · 높이 4배 과장 · 구 경계: 통계청 2013 · 지도 © OpenStreetMap contributors
+          고도 AWS Terrarium · 구·동 경계 통계청 2013 · 지도 © OpenStreetMap · 지하철·실거래 서울 열린데이터광장 ·
+          상가 소상공인시장진흥공단 · 학교 전국초중등학교위치표준데이터
         </p>
       </aside>
 
-      {/* Right: the rankings, so the scores are seen without clicking. */}
+      {/* Right: exploded layer list, or live market + rankings. */}
       <aside className={`${styles.panel} ${styles.right}`}>
-        <h2>명당 TOP {TOP_COUNT}</h2>
-        <ol className={styles.rank}>
-          {topSpots.map((s, k) => (
-            <li key={k} onClick={() => setPicked({ col: s.col, row: s.row })}>
-              <span className={styles.rankNo}>{k + 1}</span>
-              <span>{s.name || "—"}</span>
-              <b>{Math.round(s.score * 100)}</b>
-            </li>
-          ))}
-        </ol>
-
-        {dongStats.length > 0 && (
+        {exploded ? (
           <>
-            <h2>동별 평균 명당 점수 TOP {DONG_COUNT}</h2>
+            <h2>레이어 (위 → 아래) · 눌러서 열기</h2>
+            <ul className={styles.sheetList}>
+              {[...sheets].reverse().map((s) => (
+                <li key={s.key} className={hoverSheet === s.key ? styles.active : ""}
+                  onClick={() => { setLayer(s.key); setExploded(false); }}>
+                  <small>{s.group}</small> {s.label}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <>
+            <h2><span className={styles.live} /> 실거래가 · 실시간 ({deals.length}건)</h2>
+            <p className={styles.small}>
+              {dealsAt ? `${new Date(dealsAt).toLocaleTimeString("ko-KR")} 갱신 · 1분마다` : "받는 중…"}
+              {newIds.size > 0 && ` · 새 거래 ${newIds.size}건`}
+            </p>
+            {market && (
+              <div className={styles.corr}>
+                <p>구별 ㎡당 실거래가와 순위가 얼마나 같은가 (−1 ~ 1)</p>
+                <p>풍수 점수 <b>{market.fsR.toFixed(2)}</b> · 현대 점수 <b>{market.moR?.toFixed(2) ?? "…"}</b></p>
+              </div>
+            )}
+            <ul className={styles.ticker}>
+              {deals.slice(0, 6).map((d, k) => (
+                <li key={d.id} className={newIds.has(d.id) ? styles.fresh : ""}
+                  onClick={() => dealPoints[k] && setPicked({ col: dealPoints[k].col, row: dealPoints[k].row, name: d.name, deal: d })}>
+                  <span>{d.day.slice(4, 6)}/{d.day.slice(6)} {d.gu} {d.dong} · {d.name}</span>
+                  <b>{money(d.amount)}</b>
+                </li>
+              ))}
+            </ul>
+
+            <h2>{tab === "compare" ? "현대" : system} 명당 TOP {TOP_COUNT}</h2>
+            <ol className={styles.rank}>
+              {topSpots.map((s, k) => (
+                <li key={k} onClick={() => setPicked({ col: s.col, row: s.row })}>
+                  <span className={styles.rankNo}>{k + 1}</span>
+                  <span>{s.name || "—"}</span>
+                  <b>{Math.round(s.score * 100)}</b>
+                </li>
+              ))}
+            </ol>
+
+            <h2>동별 평균 점수 TOP {DONG_COUNT}</h2>
             <ul className={styles.bars}>
-              {dongStats.map((d) => (
+              {dongRanking.map((d) => (
                 <li key={d.gu + d.name} onClick={() => setPicked({ col: d.col, row: d.row, name: d.name })}>
-                  <span title={d.gu}>{d.name}<small>{d.gu}</small></span>
+                  <span>{d.name}<small>{d.gu}</small></span>
                   <i style={{ width: `${(d.score / maxDong) * 100}%` }} />
                   <b>{Math.round(d.score * 100)}</b>
                 </li>
               ))}
             </ul>
+
+            {market && (
+              <>
+                <h2>구별 ㎡당 실거래가 (천만원)</h2>
+                <ul className={styles.bars}>
+                  {market.rows.map((r) => (
+                    <li key={r.name}>
+                      <span>{r.name}<small>{r.n}건</small></span>
+                      <i className={styles.priceBar} style={{ width: `${(r.perM2 / market.rows[0].perM2) * 100}%` }} />
+                      <b>{(r.perM2 / 1000).toFixed(1)}</b>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </>
         )}
       </aside>
 
       <div className={styles.legend}>
-        <span>흉지</span>
-        <i style={{ background: LEGEND }} />
-        <span>명당</span>
-        <em><b className={styles.water} /> 물</em>
+        {tab === "compare" && !exploded ? (
+          COMPARE_KEY.map((k) => <em key={k.label}><b className={styles.water} style={{ background: k.color }} /> {k.label}</em>)
+        ) : (
+          <>
+            <span>흉지</span>
+            <i style={{ background: LEGEND }} />
+            <span>명당</span>
+            <em><b className={styles.water} /> 물</em>
+          </>
+        )}
       </div>
     </main>
   );

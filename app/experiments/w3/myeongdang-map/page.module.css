@@ -207,3 +207,170 @@
   font-size: 10px;
   opacity: 0.5;
 }
+
+/* 풍수 / 현대 / 비교 tabs and the exploded button. */
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.tabs button,
+.explode {
+  padding: 7px 4px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  background: #1a1d22;
+  color: white;
+  font: inherit;
+  cursor: pointer;
+}
+
+.tabs button:disabled,
+.explode:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.explode {
+  width: 100%;
+  margin-bottom: 10px;
+}
+
+.tabs .active,
+.explode.active {
+  background: #ffd54a;
+  color: #111;
+  border-color: #ffd54a;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.cards div {
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.cards h3 {
+  margin: 0;
+  font-size: 13px;
+  display: flex;
+  justify-content: space-between;
+}
+
+.cards h3 b {
+  color: #ffd54a;
+  font-size: 18px;
+}
+
+.cards p {
+  margin: 2px 0;
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.deal {
+  margin: 4px 0 8px;
+  padding: 6px 8px;
+  border-left: 3px solid #e040a0;
+  font-size: 12px;
+}
+
+/* Live market panel. */
+.live {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: #ff3b5c;
+  animation: pulse 1.2s infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.2;
+  }
+}
+
+.corr {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(224, 64, 160, 0.12);
+  font-size: 12px;
+}
+
+.corr p {
+  margin: 2px 0;
+}
+
+.corr b {
+  color: #ffd54a;
+}
+
+.ticker {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+}
+
+.ticker li {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+}
+
+.ticker span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ticker b {
+  color: #e040a0;
+}
+
+.fresh {
+  animation: pulse 1s 6;
+}
+
+.priceBar {
+  background: linear-gradient(to right, #7a2a6a, #e040a0) !important;
+}
+
+.sheetList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sheetList li {
+  padding: 7px 8px;
+  margin: 3px 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  cursor: pointer;
+}
+
+.sheetList li.active,
+.sheetList li:hover {
+  background: #ffd54a;
+  color: #111;
+}
+
+.sheetList small {
+  opacity: 0.6;
+  margin-right: 4px;
+}
