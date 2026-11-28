@@ -225,6 +225,7 @@ export default function MyeongdangMap() {
       return { col: c.col + ((h & 7) - 3), row: c.row + (((h >> 3) & 7) - 3), perM2: d.amount / d.area, label: d.name };
     });
   }, [deals, centres, districts, dongs]);
+  const latestDay = deals.reduce((m, d) => (d.day > m ? d.day : m), "");
   const newDealIndexes = useMemo(() => new Set(deals.flatMap((d, k) => (newIds.has(d.id) ? [k] : []))), [deals, newIds]);
 
   const topSpots: Spot[] = useMemo(() => {
@@ -466,6 +467,10 @@ export default function MyeongdangMap() {
             <p className={styles.small}>
               {dealsAt ? `${new Date(dealsAt).toLocaleTimeString("ko-KR")} 갱신 · 1분마다` : "받는 중…"}
               {newIds.size > 0 && ` · 새 거래 ${newIds.size}건`}
+            </p>
+            <p className={styles.small}>
+              최신 계약일 {latestDay ? `${latestDay.slice(4, 6)}/${latestDay.slice(6)}` : "…"} · 서울시가 하루 1번 갱신하고,
+              거래는 계약 뒤 30일 안에 신고되어 최근 며칠은 아직 적게 잡힙니다.
             </p>
             {market && (
               <div className={styles.corr}>

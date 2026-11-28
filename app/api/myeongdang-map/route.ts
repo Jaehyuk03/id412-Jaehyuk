@@ -56,7 +56,7 @@ async function shops(category: string) {
   const first = await page(1);
   const pages = [first];
   for (let p = 2; p <= Math.ceil(first.totalCount / 1000); p++) {
-    await wait(400);
+    await wait(150);
     pages.push(await page(p));
   }
   return pages
